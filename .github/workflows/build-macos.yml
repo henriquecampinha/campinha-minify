@@ -18,6 +18,12 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt pyinstaller
 
+      - name: Ler a versao do app (de APP_VERSAO)
+        run: |
+          VERSAO=$(grep -oE 'APP_VERSAO = "[^"]+"' app/compressor_jpeg_gui.py | cut -d'"' -f2)
+          echo "VERSAO=$VERSAO" >> "$GITHUB_ENV"
+          echo "Versao detectada: $VERSAO"
+
       - name: Gerar icone .icns a partir do .png
         run: |
           mkdir icon.iconset
@@ -35,12 +41,12 @@ jobs:
 
       - name: Gerar o app com PyInstaller
         run: >
-          pyinstaller --onefile --windowed --name "Campinha Minify"
+          pyinstaller --onefile --windowed --name "Campinha Minify v${{ env.VERSAO }}"
           --icon=app_icon.icns --paths .
           app/compressor_jpeg_gui.py
 
       - name: Publicar o build como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: campinha-minify-macos
+          name: campinha-minify-macos-v${{ env.VERSAO }}
           path: dist/*
