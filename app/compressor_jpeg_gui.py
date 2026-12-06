@@ -872,12 +872,9 @@ class App(tk.Tk):
 
         pastas = sorted(self.resultados_pastas)
         if pastas:
-            try:
-                rel_path = pastas[0] / "relatorio_compressor.json"
-                if not rel_path.exists():
-                    rel_path.write_text(json.dumps(relatorio, ensure_ascii=False, indent=2), encoding="utf-8")
-            except OSError:
-                pass
+            # Nao grava mais relatorio_compressor.json na pasta de saida: o resumo ja
+            # fica na propria janela (destaque de reducao + "Detalhes tecnicos"), e um
+            # arquivo .json desconhecido do lado das fotos deixava gente desconfiada.
             self.var_saida_final.set(f"Saída: {pastas[0]}" if len(pastas) == 1 else f"Saída: {len(pastas)} pastas")
             self.btn_abrir_saida.grid()
         else:
