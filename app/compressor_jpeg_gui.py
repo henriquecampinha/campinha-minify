@@ -11,11 +11,19 @@ historico (historico persistido em %LOCALAPPDATA%\CampinhaMinify\historico.json)
 e um painel de "Detalhes tecnicos" recolhido por padrao (PSNR/qualidade e o
 log por arquivo). PSNR nao aparece na tela principal.
 
-Selecao: arrastar uma pasta ou fotos JPEG do Explorador (so seleciona; a
+Selecao: arrastar uma ou mais pastas/fotos JPEG do Explorador (so seleciona; a
 compressao comeca ao clicar em Comprimir), colar um caminho de pasta, ou usar
-"Procurar...". A zona de arrastar mostra o nome da pasta de origem e a
-quantidade de fotos -- o campo de colar caminho nao duplica essa informacao
-(fica vazio/placeholder depois de usado).
+"Procurar...". Cada arrastar/colar/Procurar SOMA a selecao atual (ex.: pasta
+"Alta" e depois "Baixa" do mesmo trabalho) -- so depois de clicar Comprimir a
+proxima adicao comeca um lote novo; "Limpar seleção" zera na hora. A zona de
+arrastar mostra o nome da pasta de origem e a quantidade de fotos -- o campo de
+colar caminho nao duplica essa informacao (fica vazio/placeholder depois de usado).
+
+Arquivos ja comprimidos pelo Minify (mesmo com outro nome, ex. export em Alta e
+Baixa) carregam uma marca interna (segmento COM no JPEG, invisivel) e sao
+pulados automaticamente se arrastados de novo -- ver motor.tem_marca/
+adicionar_marca em compressor_jpeg.py. So vale para o que for comprimido a
+partir desta versao; fotos de antes nao tem a marca.
 
 Nivel de compressao: "Media" (padrao) ou "Bem compactado" (arquivos bem
 menores, com aviso de possivel perda de nitidez) -- ver NIVEIS.
@@ -91,7 +99,7 @@ import compressor_jpeg as motor  # noqa: E402
 EXTENSOES = motor.EXTENSOES
 ICONE_ICO = BASE_DIR / "compressor_icon.ico"  # Windows
 ICONE_PNG = BASE_DIR / "compressor_icon.png"  # macOS/Linux (tk.PhotoImage le PNG)
-APP_VERSAO = "0.3.0"
+APP_VERSAO = "0.4.0"
 
 
 def _pasta_dados() -> Path:
@@ -249,6 +257,9 @@ def _comprimir_substituindo(origem: Path, args: Args) -> dict:
     h_antes = motor.sha256(original)
     _, dim_antes = motor.orientacao(original)
     linha = {"arquivo": origem.name, "bytes_antes": len(original)}
+    if motor.tem_marca(original):
+        linha["status"] = "pulado: ja comprimida pelo Minify"
+        return linha
     try:
         (q, dados, py, prgb), sub, modo_img = motor.comprimir(original, args.psnr, args.qmin, args.qmax, args.progressivo)
         final, _ = motor.transplantar_metadados(original, dados)
@@ -258,6 +269,7 @@ def _comprimir_substituindo(origem: Path, args: Args) -> dict:
     if len(final) >= len(original):
         linha["status"] = "sem ganho: preservado"
         return linha
+    final = motor.adicionar_marca(final)
 
     temp = origem.with_name(f".{origem.stem}.tmp-{uuid4().hex[:8]}{origem.suffix}")
     try:
@@ -329,6 +341,7 @@ class App(tk.Tk):
         self.fila = queue.Queue()
         self.rodando = False
         self.selecao: list[Path] = []
+        self._selecao_commitada = False  # True depois de iniciar um lote: a proxima adicao comeca vazia
         self.pasta_outra: Path | None = None
         self.resultados_pastas: set[Path] = set()
         self._nivel_atual = "media"
@@ -417,6 +430,11 @@ class App(tk.Tk):
         self.zona_titulo.grid(row=0, column=0, pady=(24, 3))
         self.zona_sub = tk.Label(self.zona, bg=BG2, fg=FG3, font=(FONTE, 9))
         self.zona_sub.grid(row=1, column=0, pady=(0, 24))
+
+        self.btn_limpar_selecao = ttk.Button(raiz, text="Limpar seleção ×", style="Link.TButton",
+                                              command=self._limpar_selecao)
+        self.btn_limpar_selecao.grid(row=prox(), column=0, sticky="e", pady=(2, 0))
+        self.btn_limpar_selecao.grid_remove()
 
         # ------------------------------------------------------- caminho compacto (colar + procurar)
         linha_caminho = ttk.Frame(raiz)
@@ -548,6 +566,10 @@ class App(tk.Tk):
     def _resetar_entry_caminho(self):
         self.var_caminho.set(PLACEHOLDER_CAMINHO)
         self._entrada_caminho.configure(foreground=FG3)
+        # Tira o foco do campo: sem isso, colar um segundo caminho sem clicar fora
+        # antes gruda o texto novo no placeholder (o FocusIn so dispara numa
+        # transicao de foco, e o campo nunca teria perdido o foco entre as duas colagens).
+        self.focus_set()
 
     def _ao_focar_caminho(self, _event=None):
         if self.var_caminho.get() == PLACEHOLDER_CAMINHO:
@@ -559,6 +581,27 @@ class App(tk.Tk):
             self._resetar_entry_caminho()
 
     # ------------------------------------------------------------ selecao
+    def _adicionar_a_selecao(self, novos: list[Path]):
+        """Acumula: cada arrastar/colar/Procurar soma a seleção atual, ate o
+        Comprimir ser clicado -- so entao a proxima adicao comeca uma seleção nova."""
+        if self._selecao_commitada:
+            self.selecao = []
+            self._selecao_commitada = False
+        vistos = set(self.selecao)
+        for f in novos:
+            if f not in vistos:
+                vistos.add(f)
+                self.selecao.append(f)
+        self.selecao.sort(key=lambda f: (str(f.parent).casefold(), f.name.casefold()))
+
+    def _limpar_selecao(self):
+        if self.rodando:
+            return
+        self.selecao = []
+        self._selecao_commitada = False
+        self._atualizar_zona()
+        self._atualizar_info_destino()
+
     def _ao_soltar(self, caminhos_soltos):
         if self.rodando:
             return
@@ -579,7 +622,7 @@ class App(tk.Tk):
         if not jpegs:
             messagebox.showinfo("Campinha Minify", "Nada foi solto que fosse uma pasta ou um JPEG.")
             return
-        self.selecao = jpegs
+        self._adicionar_a_selecao(jpegs)
         self._resetar_entry_caminho()
         self._atualizar_zona()
         self._atualizar_info_destino()
@@ -606,7 +649,7 @@ class App(tk.Tk):
         if not jpegs:
             messagebox.showinfo("Campinha Minify", "Nenhum JPEG encontrado nessa pasta.")
             return
-        self.selecao = jpegs
+        self._adicionar_a_selecao(jpegs)
         self._atualizar_zona()
         self._atualizar_info_destino()
 
@@ -614,23 +657,25 @@ class App(tk.Tk):
         n = len(self.selecao)
         if n == 0:
             if windnd is not None:
-                self.zona_titulo.configure(text="Arraste uma pasta ou fotos JPEG", font=(FONTE, 12), fg=FG2)
+                self.zona_titulo.configure(text="Arraste uma ou mais pastas ou fotos JPEG", font=(FONTE, 12), fg=FG2)
                 self.zona_sub.configure(text="ou cole um caminho abaixo")
             else:
                 self.zona_titulo.configure(text="Cole um caminho ou use Procurar...", font=(FONTE, 12), fg=FG2)
                 self.zona_sub.configure(text="abaixo")
             self.btn_comprimir.configure(text="Comprimir")
+            self.btn_limpar_selecao.grid_remove()
             return
         origens = sorted({f.parent for f in self.selecao})
         plural = "s" if n != 1 else ""
         if len(origens) == 1:
             nome = origens[0].name or str(origens[0])
             self.zona_titulo.configure(text=nome, font=(FONTE, 14, "bold"), fg=FG)
-            self.zona_sub.configure(text=f"{n} foto{plural}")
+            self.zona_sub.configure(text=f"{n} foto{plural} · arraste mais para adicionar")
         else:
             self.zona_titulo.configure(text=f"{n} fotos selecionadas", font=(FONTE, 14, "bold"), fg=FG)
-            self.zona_sub.configure(text=f"{len(origens)} pastas de origem")
+            self.zona_sub.configure(text=f"{len(origens)} pastas de origem · arraste mais para adicionar")
         self.btn_comprimir.configure(text=f"Comprimir {n} foto{plural}")
+        self.btn_limpar_selecao.grid()
 
     def _atualizar_nivel(self):
         self._nivel_atual = NIVEL_POR_ROTULO[self.var_nivel.get()]
@@ -760,6 +805,7 @@ class App(tk.Tk):
                 return
         # "comprimidas"/"outra": destino ja esta na tela (var_destino_info), sem pop-up
 
+        self._selecao_commitada = True
         self.rodando = True
         self.btn_comprimir.configure(state="disabled")
         self.painel_resultado.grid_remove()

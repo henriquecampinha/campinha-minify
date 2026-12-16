@@ -1,6 +1,8 @@
 """Compressor JPEG independente, versao 0.1 (0.1.1: --arquivos e tempo por foto;
 0.1.2: tentativas da busca binaria sem optimize=True, so a final otimiza -- mesmo
-resultado, bem mais rapido).
+resultado, bem mais rapido; 0.1.3: marca interna (segmento COM) em todo arquivo
+gravado, para detectar e pular quem ja passou pelo compressor mesmo com outro
+nome -- ver tem_marca/adicionar_marca).
 
 Reencoda JPEGs com Pillow escolhendo, por busca binaria, a menor qualidade cujo
 resultado decodificado fica acima de um limite de PSNR em relacao ao original
@@ -30,10 +32,11 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat, JpegImagePlugin
 
-VERSAO = "0.1.2"
+VERSAO = "0.1.3"
 EXTENSOES = {".jpg", ".jpeg"}
 APP_MIN, APP_MAX, COM = 0xE0, 0xEF, 0xFE
 SEM_TAMANHO = {0x01, *range(0xD0, 0xD8)}  # TEM e RSTn
+MARCA_PREFIXO = b"CampinhaMinify\x00"  # assinatura do segmento COM que marca um arquivo ja comprimido
 
 
 # ---------------------------------------------------------------- estrutura JPEG
@@ -98,6 +101,31 @@ def transplantar_metadados(original, codificado):
         meta += adobe_c
     corpo = [s for m, s in seg_c if not eh_metadado(m)]
     return b"\xff\xd8" + b"".join(meta) + b"".join(corpo) + resto_c, len(descartados)
+
+
+def tem_marca(dados):
+    """True se o JPEG ja tem a marca do Minify (independente do nome do arquivo) --
+    usado para nao recomprimir algo que ja passou por aqui antes (ex.: a mesma pasta
+    sendo arrastada de novo por engano)."""
+    try:
+        seg, _ = segmentos(dados)
+    except (ValueError, IndexError, struct.error):
+        return False
+    return any(m == COM and s[4:4 + len(MARCA_PREFIXO)] == MARCA_PREFIXO for m, s in seg)
+
+
+def adicionar_marca(dados):
+    """Insere um segmento COM com a marca do Minify, logo apos os metadados
+    transplantados (JFIF/EXIF continuam na frente, como os leitores esperam)."""
+    seg, resto = segmentos(dados)
+    carga = MARCA_PREFIXO + VERSAO.encode()
+    marca = b"\xff" + bytes([COM]) + struct.pack(">H", len(carga) + 2) + carga
+    pos = 0
+    for i, (m, _) in enumerate(seg):
+        if eh_metadado(m):
+            pos = i + 1
+    novos = seg[:pos] + [(COM, marca)] + seg[pos:]
+    return b"\xff\xd8" + b"".join(s for _, s in novos) + resto
 
 
 def classificar(seg):
@@ -204,6 +232,9 @@ def processar(origem, destino, args):
     original = origem.read_bytes()
     h_antes = sha256(original)
     linha = {"arquivo": origem.name, "bytes_antes": len(original), "sha256_original": h_antes}
+    if tem_marca(original):
+        linha["status"] = "pulado: ja comprimida pelo Minify"
+        return linha
     if destino.exists():
         linha["status"] = "pulado: saida ja existe"
         return linha
@@ -216,6 +247,7 @@ def processar(origem, destino, args):
     if len(final) >= len(original):
         linha["status"] = "sem ganho: nao gravado"
         return linha
+    final = adicionar_marca(final)
     with open(destino, "xb") as saida:  # nunca sobrescreve
         saida.write(final)
     gravado = destino.read_bytes()
