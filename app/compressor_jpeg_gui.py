@@ -25,6 +25,10 @@ pulados automaticamente se arrastados de novo -- ver motor.tem_marca/
 adicionar_marca em compressor_jpeg.py. So vale para o que for comprimido a
 partir desta versao; fotos de antes nao tem a marca.
 
+Busca de JPEGs: entra em qualquer nivel de subpasta (ex.: pasta do dia com os
+RAW na raiz e os JPEGs numa subpasta "Alta"/"Baixa") -- ver _listar_jpegs. So
+nao entra de novo numa pasta "Comprimidas" que o proprio Minify tenha criado.
+
 Nivel de compressao: "Media" (padrao) ou "Bem compactado" (arquivos bem
 menores, com aviso de possivel perda de nitidez) -- ver NIVEIS.
 
@@ -99,7 +103,7 @@ import compressor_jpeg as motor  # noqa: E402
 EXTENSOES = motor.EXTENSOES
 ICONE_ICO = BASE_DIR / "compressor_icon.ico"  # Windows
 ICONE_PNG = BASE_DIR / "compressor_icon.png"  # macOS/Linux (tk.PhotoImage le PNG)
-APP_VERSAO = "0.4.0"
+APP_VERSAO = "0.5.0"
 
 
 def _pasta_dados() -> Path:
@@ -241,10 +245,17 @@ def _titulo_escuro(janela):
 
 
 def _listar_jpegs(pasta: Path):
-    return sorted(
-        (f for f in pasta.iterdir() if f.is_file() and f.suffix.lower() in EXTENSOES),
-        key=lambda f: f.name.casefold(),
-    )
+    """Busca JPEGs em qualquer nivel dentro da pasta (ex.: RAW na raiz do dia e os
+    JPEGs numa subpasta tipo "Alta"/"Baixa") -- so nao entra de novo numa pasta
+    "Comprimidas" que o proprio Minify tenha criado antes."""
+    encontrados = []
+    for raiz, subpastas, arquivos in os.walk(pasta):
+        subpastas[:] = [d for d in subpastas if d != "Comprimidas"]
+        for nome in arquivos:
+            f = Path(raiz) / nome
+            if f.suffix.lower() in EXTENSOES:
+                encontrados.append(f)
+    return sorted(encontrados, key=lambda f: (str(f.parent).casefold(), f.name.casefold()))
 
 
 def _comprimir_substituindo(origem: Path, args: Args) -> dict:
@@ -647,7 +658,7 @@ class App(tk.Tk):
     def _definir_selecao_por_pasta(self, pasta: Path):
         jpegs = _listar_jpegs(pasta)
         if not jpegs:
-            messagebox.showinfo("Campinha Minify", "Nenhum JPEG encontrado nessa pasta.")
+            messagebox.showinfo("Campinha Minify", "Nenhum JPEG encontrado nessa pasta (nem nas subpastas).")
             return
         self._adicionar_a_selecao(jpegs)
         self._atualizar_zona()
